@@ -59,6 +59,7 @@ export const ROLE_LABEL: Record<string, string> = {
   script: '场记',
   wardrobe: '服装造型',
   props: '道具',
+  editor: '剪辑师',
 }
 
 export const CATEGORY_LABEL: Record<string, string> = {
@@ -89,6 +90,15 @@ export const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   connected: { label: '可衔接', cls: 'ok' },
   review: { label: '待复核衔接', cls: 'warn' },
   missing: { label: '尚无可用条', cls: 'bad' },
+  // 多机位素材交接
+  draft: { label: '生成中', cls: 'muted' },
+  issued: { label: '已发出·待接收', cls: 'warn' },
+  received: { label: '对方已收到', cls: 'ok' },
+  unassigned: { label: '归属待核', cls: 'warn' },
+  open: { label: '待处理', cls: 'warn' },
+  granted: { label: '已授权', cls: 'ok' },
+  fulfilled: { label: '已履行', cls: 'ok' },
+  rejected: { label: '已驳回', cls: 'bad' },
 }
 
 export function statusPill(key: string): { label: string; cls: string } {

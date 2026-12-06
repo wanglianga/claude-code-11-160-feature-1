@@ -12,6 +12,7 @@ const NAV = [
   { to: '/exceptions', label: '例外审批', icon: '🛟' },
   { to: '/review', label: '故事顺序回看', icon: '🔗' },
   { to: '/simulation', label: '复核协议模拟', icon: '📊' },
+  { to: '/handoff', label: '多机位素材交接', icon: '🎥' },
 ]
 
 export default function Layout() {

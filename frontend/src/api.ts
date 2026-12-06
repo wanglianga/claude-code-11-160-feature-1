@@ -2,6 +2,9 @@
 import type {
   Board, Change, DemoAccount, DemoReport, ExceptionInfo, Requirement, ScriptBundle,
   SimulationResult, Take, Todos, UserInfo, ReviewBundle, Day,
+  HandoffBoard, CameraCardInfo, ClipSecondsWindow, HandoffInfo, HandoffSecondsWindow,
+  ClipGap, ExpansionRequestInfo, ClipApproval, CardClipInfo, ClipMapping,
+  DeliveryReceiptInfo, HandoffDemoReport,
 } from './types'
 
 const TOKEN_KEY = 'continuity_token'
@@ -123,8 +126,55 @@ export const api = {
     request<Take>('POST', `/api/takes/${takeId}/review`, { action, note }),
 
   runDemo: () => request<DemoReport>('POST', '/api/demo/run'),
+  runHandoffDemo: () => request<HandoffDemoReport>('POST', '/api/demo/handoff'),
   reset: () => request<{ ok: boolean; message: string }>('POST', '/api/admin/reset'),
   simulation: () => request<SimulationResult>('GET', '/api/simulation/run'),
+
+  // 多机位素材交接
+  handoffBoard: () => request<HandoffBoard>('GET', '/api/handoff/board'),
+  handoffCard: (cardId: number) => request<CameraCardInfo>('GET', `/api/handoff/cards/${cardId}`),
+  clipSeconds: (clipId: number, start: number, end: number, recipientId?: number | null) =>
+    request<ClipSecondsWindow>('GET', `/api/handoff/clips/${clipId}/seconds${qs({
+      start, end, recipient_id: recipientId,
+    })}`),
+  handoffList: () => request<HandoffInfo[]>('GET', '/api/handoff/handoffs'),
+  handoffDetail: (id: number) => request<HandoffInfo>('GET', `/api/handoff/handoffs/${id}`),
+  handoffSeconds: (id: number, start: number, end: number) =>
+    request<HandoffSecondsWindow>('GET', `/api/handoff/handoffs/${id}/seconds${qs({ start, end })}`),
+  gapList: () => request<ClipGap[]>('GET', '/api/handoff/gaps'),
+  expansionList: () => request<ExpansionRequestInfo[]>('GET', '/api/handoff/expansions'),
+  approvalList: () => request<ClipApproval[]>('GET', '/api/handoff/approvals'),
+  renameClip: (clipId: number, display_name: string) =>
+    request<CardClipInfo>('POST', `/api/handoff/clips/${clipId}/rename`, { display_name }),
+  addMapping: (clipId: number, b: { start_sec: number; end_sec: number; take_id?: number | null; note?: string }) =>
+    request<ClipMapping>('POST', `/api/handoff/clips/${clipId}/mappings`, b),
+  createHandoff: (b: {
+    card_id: number; recipient_id: number; mode: 'whole_card' | 'clip'
+    selections?: { source_clip_id: number; selected_start: number; selected_end: number; linked_take_id?: number | null }[]
+    note?: string
+  }) => request<HandoffInfo>('POST', '/api/handoff/handoffs', b),
+  issueHandoff: (id: number, note = '') =>
+    request<HandoffInfo>('POST', `/api/handoff/handoffs/${id}/issue`, { note }),
+  createSupplementary: (b: {
+    card_id: number; recipient_id: number; source_clip_id: number
+    desired_start: number; desired_end: number; note?: string
+  }) => request<HandoffInfo>('POST', '/api/handoff/supplementary', b),
+  createApproval: (b: {
+    source_clip_id: number; recipient_id: number; start_sec: number; end_sec: number; reason: string
+  }) => request<ClipApproval>('POST', '/api/handoff/approvals', b),
+  revokeApproval: (id: number, reason: string) =>
+    request<ClipApproval>('POST', `/api/handoff/approvals/${id}/revoke`, { reason }),
+  decideExpansion: (id: number, approve: boolean, note: string) =>
+    request<ExpansionRequestInfo>('POST', `/api/handoff/expansions/${id}/decide`, { approve, note }),
+  receiveHandoff: (id: number, note = '') =>
+    request<{ receipt: DeliveryReceiptInfo; handoff: HandoffInfo }>(
+      'POST', `/api/handoff/handoffs/${id}/receive`, { note }),
+  reportGap: (b: {
+    handoff_id?: number | null; source_clip_id: number
+    start_sec: number; end_sec: number; detail?: string
+  }) => request<ClipGap>('POST', '/api/handoff/gaps', b),
+  requestExpansion: (b: { source_clip_id: number; start_sec: number; end_sec: number; reason: string }) =>
+    request<ExpansionRequestInfo>('POST', '/api/handoff/expansions', b),
 }
 
 export function selectedDayId(): number | null {

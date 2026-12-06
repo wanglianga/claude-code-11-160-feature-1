@@ -8,6 +8,7 @@ from .. import simulation
 from ..db import get_db
 from ..deps import current_user
 from ..demo import run_demo
+from ..handoff_demo import run_handoff_demo
 from ..models import User
 from ..seed import reset_and_seed
 
@@ -26,6 +27,10 @@ DEMO_ACCOUNTS = [
      "title": "道具组长", "duty": "道具逐项确认与变化登记"},
     {"username": "props2", "password": "123456", "display_name": "小吴", "role": "props",
      "title": "道具员", "duty": "道具确认（演示与组长相反确认/漏报）"},
+    {"username": "editor", "password": "123456", "display_name": "白剪", "role": "editor",
+     "title": "剪辑师", "duty": "接收素材包、逐秒核对报缺口、申请补选扩大范围"},
+    {"username": "editor2", "password": "123456", "display_name": "青剪", "role": "editor",
+     "title": "剪辑师(整卡路线)", "duty": "整卡全源接收、改剪直接定位"},
 ]
 
 
@@ -38,6 +43,11 @@ def demo_accounts():
 def demo_run(db: Session = Depends(get_db), _: User = Depends(current_user)):
     report = run_demo(db)
     return report
+
+
+@router.post("/demo/handoff")
+def handoff_demo_run(db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return run_handoff_demo(db)
 
 
 @router.post("/admin/reset")

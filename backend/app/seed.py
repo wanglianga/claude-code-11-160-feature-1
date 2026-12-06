@@ -45,6 +45,8 @@ def seed_users(db: Session) -> dict[str, User]:
         ("wardrobe", "阿绣", "wardrobe", "服装", "服装造型：衣装与角色造型状态确认"),
         ("props1", "老周", "props", "道具", "道具组长：道具布置与变化登记"),
         ("props2", "小吴", "props", "道具", "道具员：道具布置（可与组长给出相反确认）"),
+        ("editor", "白剪", "editor", "剪辑", "剪辑师：接收素材包、逐秒核对报缺口、申请补选扩大范围"),
+        ("editor2", "青剪", "editor", "剪辑", "剪辑师（整卡交付路线接收人）：整卡全源接收、改剪直接定位"),
     ]
     users: dict[str, User] = {}
     for username, name, role, dept, _desc in specs:
@@ -400,6 +402,9 @@ def seed_script(db: Session) -> dict:
         ))
 
     db.flush()
+    # 多机位素材交接：虚构摄影卡、逐秒文本片段与待核秒段（重置时随剧本一起重建）
+    from .cards_seed import seed_camera_cards
+    card_map = seed_camera_cards(db)
     return {"scenes": scene_map, "states": state_map, "assets": assets}
 
 

@@ -1,6 +1,6 @@
 // 与后端 app/serializers.py 对应的前端类型（按实际使用字段定义）
 
-export type Role = 'ad' | 'director' | 'script' | 'wardrobe' | 'props'
+export type Role = 'ad' | 'director' | 'script' | 'wardrobe' | 'props' | 'editor'
 
 export interface UserInfo {
   id: number
@@ -424,4 +424,223 @@ export interface SimulationResult {
     wait_reduction_minutes: number
     headline: string
   }
+}
+
+// ===================== 多机位素材交接 =====================
+
+export interface ClipMapping {
+  id: number
+  clip_id: number
+  take_id: number | null
+  take_code: string | null
+  start_sec: number
+  end_sec: number
+  status: 'confirmed' | 'unassigned' | string
+  note: string
+}
+
+export interface ClipApproval {
+  id: number
+  card_id: number
+  source_clip_id: number | null
+  recipient_id: number
+  recipient_name: string | null
+  director_id: number
+  director_name: string | null
+  start_sec: number
+  end_sec: number
+  reason: string
+  status: 'active' | 'revoked' | string
+  created_at: string
+  revoked_at: string | null
+  revoke_reason: string
+}
+
+export interface CardClipInfo {
+  id: number
+  card_id: number
+  clip_no: number
+  original_code: string
+  display_name: string
+  duration_seconds: number
+  source_card_code: string
+  source_machine: string
+  mappings: ClipMapping[]
+  confirmed_ranges: [number, number][]
+  unassigned_ranges: [number, number][]
+  approvals: ClipApproval[]
+}
+
+export interface CameraCardInfo {
+  id: number
+  card_code: string
+  machine: string
+  label: string
+  note: string
+  total_seconds: number
+  clips: CardClipInfo[]
+  clip_count: number
+}
+
+export interface HandoffClipInfo {
+  id: number
+  handoff_id: number
+  source_clip_id: number
+  source_clip_code: string
+  source_card_code: string
+  source_machine: string
+  source_start: number
+  source_end: number
+  selected_start: number
+  selected_end: number
+  margin_before: number
+  margin_after: number
+  pkg_index: number
+  seconds: number
+  linked_take_id: number | null
+  linked_take_code: string | null
+}
+
+export interface DeliveryReceiptInfo {
+  id: number
+  handoff_id: number
+  recipient_id: number
+  recipient_name: string | null
+  received_seconds: number
+  note: string
+  created_at: string
+}
+
+export interface HandoffInfo {
+  id: number
+  handoff_no: string
+  card_id: number
+  card_code: string | null
+  machine: string | null
+  recipient_id: number
+  recipient_name: string | null
+  created_by: number
+  created_by_name: string | null
+  organize_mode: 'whole_card' | 'clip' | string
+  status: 'draft' | 'issued' | 'received' | string
+  payload_seconds: number
+  note: string
+  issued_at: string | null
+  created_at: string
+  package_clips: HandoffClipInfo[]
+  receipts: DeliveryReceiptInfo[]
+}
+
+export interface ClipGap {
+  id: number
+  handoff_id: number | null
+  source_clip_id: number
+  source_card_code: string
+  source_machine: string
+  gap_start: number
+  gap_end: number
+  reporter_id: number
+  reporter_name: string | null
+  detail: string
+  resolved: boolean
+  created_at: string
+}
+
+export interface ExpansionRequestInfo {
+  id: number
+  card_id: number
+  source_clip_id: number | null
+  source_clip_code: string | null
+  recipient_id: number
+  recipient_name: string | null
+  start_sec: number
+  end_sec: number
+  reason: string
+  status: 'open' | 'granted' | 'fulfilled' | 'rejected' | string
+  director_id: number | null
+  director_name: string | null
+  decision_note: string
+  created_at: string
+  decided_at: string | null
+}
+
+export interface EditorInfo {
+  id: number
+  username: string
+  display_name: string
+  role: 'editor' | string
+}
+
+export interface HandoffBoard {
+  editors: EditorInfo[]
+  margin_seconds: number
+  cards: CameraCardInfo[]
+  handoffs: HandoffInfo[]
+  gaps: ClipGap[]
+  expansions: ExpansionRequestInfo[]
+  stats: {
+    card_count: number
+    same_name_cards: number
+    clip_count: number
+    handoff_draft: number
+    handoff_issued: number
+    handoff_received: number
+    open_gaps: number
+    open_expansions: number
+  }
+}
+
+export interface ClipSecondRow {
+  second: number
+  text: string
+  mapping: { status: string; take_id: number | null; take_code: string | null; note: string } | null
+  approved: boolean
+  delivered: boolean
+  gap: { id: number; detail: string } | null
+}
+
+export interface ClipSecondsWindow {
+  clip: CardClipInfo
+  recipient_id: number | null
+  window_start: number
+  window_end: number
+  approved_ranges: [number, number][]
+  delivered_ranges: [number, number][]
+  seconds: ClipSecondRow[]
+}
+
+export interface PackageSecondRow {
+  pkg_second: number
+  source_card_code: string
+  source_machine: string
+  source_clip_code: string
+  source_second: number
+  selected: boolean
+  text: string
+  handoff_clip_id: number
+}
+
+export interface HandoffSecondsWindow {
+  handoff_id: number
+  handoff_no: string
+  status: string
+  total_seconds: number
+  window_start: number
+  window_end: number
+  seconds: PackageSecondRow[]
+}
+
+export interface HandoffDemoReport {
+  title: string
+  all_checkpoints_passed: boolean
+  checkpoints: Checkpoint[]
+  payload_compare: {
+    whole_card_seconds: number
+    clip_package_seconds: number
+    selection_count: number
+    selection_each_seconds: number
+    margin_seconds: number
+    note: string
+  }
+  stats: HandoffBoard['stats']
 }

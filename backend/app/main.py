@@ -17,7 +17,7 @@ from sqlalchemy import select
 from .config import settings
 from .db import SessionLocal
 from .models import User
-from .routers import auth, board, demo, meta, takes
+from .routers import auth, board, demo, handoff, meta, takes
 from .seed import init_db, seed_all
 
 app = FastAPI(
@@ -41,6 +41,7 @@ app.include_router(auth.router)
 app.include_router(meta.router)
 app.include_router(board.router)
 app.include_router(takes.router)
+app.include_router(handoff.router)
 app.include_router(demo.router)
 
 

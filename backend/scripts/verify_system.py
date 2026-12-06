@@ -17,6 +17,8 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
+sys.path.insert(0, str(BACKEND_DIR / "scripts"))
+from verify_handoff import run_handoff_checks
 
 # 必须在导入 app.config 之前指定临时库
 DB_PATH = BACKEND_DIR / "data" / "verify.db"
@@ -62,7 +64,7 @@ def main() -> int:
         ok("健康检查", r.status_code == 200 and r.json()["ok"], r.text[:120])
 
         acc = client.get("/api/auth/demo-accounts").json()["accounts"]
-        ok("演示账号清单 6 个", len(acc) == 6, f"{[a['username'] for a in acc]}")
+        ok("演示账号清单 8 个", len(acc) == 8, f"{[a['username'] for a in acc]}")
 
         # 登录
         headers = {}
@@ -179,6 +181,9 @@ def main() -> int:
         r = client.get("/images/cup-intact-right.svg")
         ok("SVG 示意图可经静态目录访问（若已构建）或 404（未构建）",
            r.status_code in (200, 404), f"status={r.status_code}")
+
+        # 多机位素材交接端到端断言（独立模块，复用本 client 与登录头）
+        run_handoff_checks(client, headers, ok)
 
     # ---------- 重新进入：新客户端/新会话同一 SQLite 文件，数据继续 ----------
     print("\n--- 持久化：重新打开应用（模拟保存后重新进入本拍摄日） ---")

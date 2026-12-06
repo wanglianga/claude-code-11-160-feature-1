@@ -306,3 +306,229 @@ class EventLog(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+# ============================================================================
+# 多机位素材交接（虚构摄影卡 + 逐秒文本片段，不接摄影机、不做编解码）
+#
+# 不变量：
+# - 每张卡 (card_code) 与机位 (machine) 绑定且全局唯一；同名两卡靠 machine 区分，
+#   不能只凭文件名把甲机画面挂到乙机条次。
+# - 每个片段把 卡号 + 原片编号 + 时长 + 来源卡 固化在记录里；重命名只改 display_name，
+#   来源卡号/原片编号不变。
+# - 片段→实际条次的映射用“源内左闭右开秒段 [start_sec, end_sec)”表达；一段长录可跨多条次，
+#   一条次也可由多机位多片段覆盖；归属不明的秒段保持 unassigned，留待核，不按相近时间合并。
+# - 导演授权 (DeliveryApproval) 是逐接收人、逐卡、逐左闭右开秒段的范围许可；整卡交付要求
+#   该卡对该接收人“全部秒数”均获准。模式不能绕过授权。
+# - 交接单 (Handoff) 状态：draft(生成中) / issued(已发出清单) / received(对方确认收到)；
+#   发出清单不等于对方已有内容，只有 editor 接收回执后才转 received。
+# - 选段包每条 HandoffClip 同时保存“母片位置 source_start/end”和“包内位置 pkg_index 起的
+#   连续秒段”，后续改剪不得把包内位置当母片位置。
+# ============================================================================
+
+
+class CameraCard(Base):
+    """虚构摄影卡：卡号 + 机位不可混用；同名两卡以机位区分。"""
+
+    __tablename__ = "camera_cards"
+    __table_args__ = (
+        UniqueConstraint("card_code", "machine", name="uq_card_code_machine"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_code: Mapped[str] = mapped_column(String(64), index=True)  # 卡面编号，如 C001（可重名）
+    machine: Mapped[str] = mapped_column(String(32))  # 机位/机器，如 CAM-A / CAM-B（不可混用）
+    label: Mapped[str] = mapped_column(String(128), default="")
+    total_seconds: Mapped[int] = mapped_column(Integer, default=0)  # 卡内全部片段秒数合计
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    clips: Mapped[list["CardClip"]] = relationship(
+        back_populates="card", cascade="all, delete-orphan", order_by="CardClip.clip_no"
+    )
+
+
+class CardClip(Base):
+    """卡上的一段逐秒文本片段（模拟视频）：来源卡号与原片编号固化，重命名不改来源。"""
+
+    __tablename__ = "card_clips"
+    __table_args__ = (
+        UniqueConstraint("card_id", "original_code", name="uq_clip_card_original"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("camera_cards.id"), index=True)
+    clip_no: Mapped[int] = mapped_column(Integer, default=1)  # 卡内顺序
+    original_code: Mapped[str] = mapped_column(String(96))  # 原片编号（机器生成，不可变）
+    display_name: Mapped[str] = mapped_column(String(128), default="")  # 可重命名的文件名
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    # 冗余固化来源，确保即使展示层改名，来源仍可直接读出
+    source_card_code: Mapped[str] = mapped_column(String(64), index=True)
+    source_machine: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    card: Mapped[CameraCard] = relationship(back_populates="clips")
+    mappings: Mapped[list["ClipTakeMapping"]] = relationship(
+        back_populates="clip", cascade="all, delete-orphan", order_by="ClipTakeMapping.start_sec"
+    )
+
+
+class ClipTakeMapping(Base):
+    """片段源内左闭右开秒段 [start_sec, end_sec) 与实际条次的对应。
+
+    take_id 为空表示“归属待核”：该秒段暂不挂任何条次，保留留痕，禁止按相近时间自动合并。
+    """
+
+    __tablename__ = "clip_take_mappings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    clip_id: Mapped[int] = mapped_column(ForeignKey("card_clips.id"), index=True)
+    take_id: Mapped[int | None] = mapped_column(ForeignKey("takes.id"), nullable=True, index=True)
+    start_sec: Mapped[int] = mapped_column(Integer)  # 含
+    end_sec: Mapped[int] = mapped_column(Integer)    # 不含
+    status: Mapped[str] = mapped_column(String(16), default="confirmed", index=True)
+    # confirmed=场记已确认对应；unassigned=归属待核
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    clip: Mapped[CardClip] = relationship(back_populates="mappings")
+
+
+class DeliveryApproval(Base):
+    """导演对“某接收人 × 某卡 × 某左闭右开秒段”的交付授权。"""
+
+    __tablename__ = "delivery_approvals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("camera_cards.id"), index=True)
+    source_clip_id: Mapped[int | None] = mapped_column(ForeignKey("card_clips.id"), nullable=True, index=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    director_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    start_sec: Mapped[int] = mapped_column(Integer)  # 含（片段母片秒号）
+    end_sec: Mapped[int] = mapped_column(Integer)    # 不含
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)  # active / revoked
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoke_reason: Mapped[str] = mapped_column(Text, default="")
+
+
+class Handoff(Base):
+    """素材交接单（一次打包交付）。
+
+    organize_mode：
+      whole_card = 整卡交付（保留全源，仅附清单；要求该卡对接收人全秒授权）；
+      clip       = 选段交付（各选段前后各 2 秒余量的小包，维护母片位置映射）。
+    状态机：draft（生成中）→ issued（已发出清单，对方尚无内容）→ received（接收方确认收到）。
+    """
+
+    __tablename__ = "handoffs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    handoff_no: Mapped[str] = mapped_column(String(96), unique=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("camera_cards.id"), index=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    organize_mode: Mapped[str] = mapped_column(String(16), default="clip")  # whole_card / clip
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    # draft / issued / received
+    payload_seconds: Mapped[int] = mapped_column(Integer, default=0)  # 实际入包秒片段数（元数据另计）
+    note: Mapped[str] = mapped_column(Text, default="")
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    card: Mapped[CameraCard] = relationship()
+    package_clips: Mapped[list["HandoffClip"]] = relationship(
+        back_populates="handoff", cascade="all, delete-orphan", order_by="HandoffClip.id"
+    )
+    receipts: Mapped[list["DeliveryReceipt"]] = relationship(
+        back_populates="handoff", cascade="all, delete-orphan"
+    )
+
+
+class HandoffClip(Base):
+    """交接包内的一个秒段：母片位置与包内位置双映射。
+
+    选段模式：source_start/end 为带 ±2 秒余量（卡尾 clamp）后的母片实际秒段；
+    pkg_* 为该秒段在包内从 pkg_index 起的连续位置。整卡模式：source 与 pkg 均覆盖整卡。
+    selected_start/end 保存导演获准/场记选用的“原始选段”（不含余量），便于核对越余量改剪。
+    """
+
+    __tablename__ = "handoff_clips"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    handoff_id: Mapped[int] = mapped_column(ForeignKey("handoffs.id"), index=True)
+    source_clip_id: Mapped[int] = mapped_column(ForeignKey("card_clips.id"), index=True)
+    # 母片（源卡/源片段）位置，左闭右开
+    source_clip_code: Mapped[str] = mapped_column(String(96))
+    source_card_code: Mapped[str] = mapped_column(String(64))
+    source_machine: Mapped[str] = mapped_column(String(32))
+    source_start: Mapped[int] = mapped_column(Integer)
+    source_end: Mapped[int] = mapped_column(Integer)
+    # 原始获准选段（不含余量），左闭右开
+    selected_start: Mapped[int] = mapped_column(Integer)
+    selected_end: Mapped[int] = mapped_column(Integer)
+    margin_before: Mapped[int] = mapped_column(Integer, default=0)
+    margin_after: Mapped[int] = mapped_column(Integer, default=0)
+    # 包内位置：从 pkg_index 开始的连续秒段，长度 = source_end - source_start
+    pkg_index: Mapped[int] = mapped_column(Integer, default=0)
+    linked_take_id: Mapped[int | None] = mapped_column(ForeignKey("takes.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    handoff: Mapped[Handoff] = relationship(back_populates="package_clips")
+
+
+class DeliveryReceipt(Base):
+    """接收方对交接包的接收确认（幂等：同一交接单只产生一条有效回执）。"""
+
+    __tablename__ = "delivery_receipts"
+    __table_args__ = (
+        UniqueConstraint("handoff_id", name="uq_receipt_handoff"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    handoff_id: Mapped[int] = mapped_column(ForeignKey("handoffs.id"), index=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    received_seconds: Mapped[int] = mapped_column(Integer, default=0)  # 按包内实际秒片段清点
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    handoff: Mapped[Handoff] = relationship(back_populates="receipts")
+
+
+class ClipGapReport(Base):
+    """接收方在模拟播放器逐秒核对后指出的缺口；缺口保持“缺”，不会被自动补成可用。"""
+
+    __tablename__ = "clip_gap_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    handoff_id: Mapped[int | None] = mapped_column(ForeignKey("handoffs.id"), nullable=True, index=True)
+    source_clip_id: Mapped[int] = mapped_column(ForeignKey("card_clips.id"), index=True)
+    source_card_code: Mapped[str] = mapped_column(String(64))
+    source_machine: Mapped[str] = mapped_column(String(32))
+    gap_start: Mapped[int] = mapped_column(Integer)  # 母片秒号，左闭
+    gap_end: Mapped[int] = mapped_column(Integer)    # 右开
+    reporter_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    resolved: Mapped[bool] = mapped_column(Boolean, default=False)  # 补选包覆盖后才置真
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ExpansionRequest(Base):
+    """剪辑师请求扩大可用范围（补选）；待导演追加授权后才能合法成包。"""
+
+    __tablename__ = "expansion_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("camera_cards.id"), index=True)
+    source_clip_id: Mapped[int | None] = mapped_column(ForeignKey("card_clips.id"), nullable=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    start_sec: Mapped[int] = mapped_column(Integer)  # 期望新增的母片秒段，左闭右开
+    end_sec: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    # open（待授权）/ granted（已授权可成包）/ fulfilled（已由补选包覆盖）/ rejected
+    director_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
